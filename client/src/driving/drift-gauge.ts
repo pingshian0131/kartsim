@@ -1,4 +1,6 @@
 /** Drift charge and collision preservation rules used by AL. */
+import type { LocalDrift } from "./local-drift";
+
 export interface DriftGaugeContext {
   speedRaceMode?: { kind: string };
   itemMode?: boolean;
@@ -22,6 +24,9 @@ export interface DriftGaugeContext {
     tachometerGaugePreserveMarker: boolean;
     lastCommittedPending: number;
     driftLifecycleB50: number;
+    earlierBoost?: number;
+    jetScale?: number;
+    localDrift?: LocalDrift;
     driftLifecycleB44: number;
     physicsState: number;
   };
@@ -43,6 +48,10 @@ export function accumulateDriftCharge(context: DriftGaugeContext,
     return;
   }
   let charge = float(float(runtime.localRightSpeed * runtime.localRightSpeed) * seconds);
+  // Credit lateral distance as well as slip energy on the short practice
+  // slides. Even a gentle correction can finish a nearly full tank.
+  if (runtime.localDrift?.phase === "slide" && !full3DRail)
+    charge += 25 * Math.abs(runtime.localRightSpeed) * seconds;
   if (full3DRail) charge = float(charge * float(2));
   runtime.driftGaugeElapsed = float(runtime.driftGaugeElapsed + seconds);
   let weightedCharge: number;
@@ -73,9 +82,13 @@ export function commitDriftCharge(context: DriftGaugeContext): void {
 /** Age the two drift windows and clear the drift physics state on expiry. */
 export function updateDriftWindows(context: DriftGaugeContext, seconds: number): void {
   const { runtime } = context;
+  if (runtime.earlierBoost) {
+    runtime.earlierBoost = Math.max(0, float(runtime.earlierBoost - seconds));
+  }
   if (runtime.driftLifecycleB50 > 0) {
     const remaining = float(runtime.driftLifecycleB50 - seconds);
     runtime.driftLifecycleB50 = float(0) < remaining ? remaining : float(0);
+    if (remaining <= 0) runtime.jetScale = undefined;
   }
   if (runtime.driftLifecycleB44 > 0 || runtime.physicsState === 2) {
     runtime.driftLifecycleB44 = float(runtime.driftLifecycleB44 - seconds);
@@ -90,6 +103,7 @@ export function updateDriftWindows(context: DriftGaugeContext, seconds: number):
 export function preserveDriftChargeAfterCollision(context: DriftGaugeContext,
   chargerCollision: boolean): void {
   const { runtime, tuning } = context;
+  runtime.localDrift = undefined;
   if (!tuning.driftGaugeReset) return;
   const preserve = float(tuning.driftGaguePreservePercent);
   if (preserve === 0) {

@@ -1,3 +1,4 @@
+import type { DriftMeter } from "../input/drift-meter";
 import { tr } from "../i18n/locale";
 import { licenseItemsOf } from "../license/license-item-race";
 import { itemSlotInput } from "../ui/multiplayer-race-hud";
@@ -15,6 +16,7 @@ interface RankedParticipant extends ParticipantProgress { rank: number }
 
 interface RaceHudPhysics {
   body: unknown;
+  runtime?: { driftLifecycleB50?: number; earlierBoost?: number; physicsState?: number };
   timeAttackTachometerGauges(): {
     mainRatio: number;
     teamRatio: number;
@@ -55,6 +57,7 @@ export interface RaceHudStage {
       warpHud?: { hidden: boolean };
     };
     renderer: unknown;
+    touchControls?: { driftMeter?: DriftMeter };
     getPhysics(): RaceHudPhysics;
     getTrack(): RaceHudTrack;
   };
@@ -143,6 +146,7 @@ export function renderGameplayUi(
   if (lapTarget === undefined) {
     throw new Error("TimeAttack gameplay UI 缺少 lapTarget。 ");
   }
+  host.touchControls?.driftMeter?.update(host.getPhysics());
   const gauges = host.getPhysics().timeAttackTachometerGauges();
   // 驾照考试 item steps show the item slots, aim and notices of 道具赛.
   const items = licenseItemsOf(host.session);

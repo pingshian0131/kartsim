@@ -1,8 +1,10 @@
+import type { LocalDrift } from "./local-drift";
 import type { DrivingInput, Vector3 } from "./continuous-motion";
 
 /** The collaborators read or called by one AL physics substep. */
 export interface VehicleStepContext {
   runtime: {
+    localDrift?: LocalDrift;
     motionMode: number; mrContact: boolean; hwContact: boolean;
     specialNormal: Vector3; liveForwardAccel: number; driveScale: number;
     driveSteeringSuppressed: boolean; delayedDriftRequest: boolean;
@@ -116,6 +118,9 @@ export function advancePhysicsSubstep(
     vehicle.enterRailMode();
   vehicle.applyResetSurfaceRequest();
   if (full3DRail) vehicle.applyFull3DRail(seconds, input, track, force, torque);
+
+  if (vehicle.runtime.localDrift && (!vehicle.wheels.grounded || full3DRail || itemSpin ||
+      vehicle.runtime.driveSteeringSuppressed)) vehicle.runtime.localDrift = undefined;
 
   if (vehicle.wheels.grounded || vehicle.runtime.mrContact || vehicle.runtime.hwContact) {
     if (!full3DRail) {

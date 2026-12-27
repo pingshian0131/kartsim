@@ -1,3 +1,5 @@
+import { offline } from "../app/offline";
+import { DriftMeter } from "./drift-meter";
 import { te } from "../generated/library.js";
 import { tr } from "../i18n/locale";
 import { node, nodeName, paintText, prepare, type BmlLibrary, type Node as BmlNode, type NodeState,
@@ -185,6 +187,7 @@ export class TouchDrivingControls {
   readonly coarsePointer = window.matchMedia("(pointer: coarse)");
   readonly menuButton: HTMLButtonElement;
   readonly pad: HTMLElement;
+  readonly driftMeter?: DriftMeter;
   readonly layout: TouchLayoutEditor;
   /** Hidden holder for the menu sections' elements (the Ghost tools and their file input). */
   readonly ghostMenuSlot: HTMLElement;
@@ -262,6 +265,7 @@ export class TouchDrivingControls {
     document.addEventListener("fullscreenchange", this.onFullscreenChange, events);
     this.coarsePointer.addEventListener("change", this.onPointerChange, events);
     root.ownerDocument.body.append(this.element);
+    if (offline) this.driftMeter = new DriftMeter(root.ownerDocument.body, false);
     this.refresh();
   }
 
@@ -493,6 +497,7 @@ export class TouchDrivingControls {
   };
 
   dispose(): void {
+    this.driftMeter?.element.remove();
     this.releaseAll();
     this.listeners.abort();
     this.layout.dispose();
@@ -558,6 +563,7 @@ export class TouchDrivingControls {
   };
 
   refresh(): void {
+    this.driftMeter?.setEnabled(this.available && !this.paused && !this.menuOpen && !this.layout.isEditing);
     this.element.hidden = !this.touchCapable;
     const visible = this.manualVisible ?? this.usingTouch;
     this.refreshPad(visible);

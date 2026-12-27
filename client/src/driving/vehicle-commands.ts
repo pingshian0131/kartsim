@@ -1,5 +1,7 @@
 /** Public vehicle commands and the small state transitions they trigger. */
 
+import { beginLocalDrift, finishLocalDrift, type LocalDrift, type LocalDriftRuntime } from "./local-drift";
+
 const float = Math.fround;
 
 export interface VehicleClockContext {
@@ -30,8 +32,9 @@ export function setVehicleDualBoostAuto(vehicle: VehicleDualBoostOptions, enable
 }
 
 export type DrivingCommand =
-  | { kind: "drift-start"; direction: number }
+  | { kind: "drift-start"; direction: number; localControl?: boolean }
   | { kind: "drift-stop"; active?: boolean }
+  | { kind: "drift-boost" }
   | { kind: "use-item-or-booster" }
   | { kind: "reorder-items" }
   | { kind: "instant-acceleration" }
@@ -45,18 +48,19 @@ export interface DrivingCommandContext {
   itemMode?: boolean;
   /** Item races: a forward press just after a water bubble starts the escape boost. */
   itemEffects?: { consumeEscapeBoost(): boolean };
-  runtime: {
+  runtime: LocalDriftRuntime & {
     driftDecay: number;
     activeDrift: boolean;
+    localControl?: boolean;
     triggerPhase: boolean;
+    triggerTimer?: number;
     driftTailLatch: boolean;
-    localForwardSpeed: number;
+    driftGaugeWindow?: boolean;
     contactWorking: boolean;
     delayedDriftRequest: boolean;
     instantGauge: number;
     instantAccelerationActive: boolean;
     forwardOneShot: boolean;
-    driftLifecycleB50: number;
     driftLifecycleB44: number;
     physicsState: number;
     stateRemainingMs: number;
@@ -73,17 +77,33 @@ export interface DrivingCommandContext {
   reorderSpeedSlots(): boolean;
 }
 
+/** Check again at the physics tick so a late tap cannot replace a running boost. */
+export function canDriftBoost(vehicle: {
+  runtime?: { driftLifecycleB50?: number; physicsState?: number };
+  speedRaceMode?: { kind: string };
+}): boolean {
+  const r = vehicle.runtime;
+  return !!r && (r.driftLifecycleB50 ?? 0) > 0 && vehicle.speedRaceMode?.kind !== "grip" &&
+    (r.physicsState === 0 || r.physicsState === 2 || r.physicsState === 18);
+}
+
 /** Apply a discrete input event to the live driving state. */
 export function handleVehicleDrivingCommand(
   vehicle: DrivingCommandContext,
   command: DrivingCommand,
-  input: { forward: number },
+  input: { forward: number; steeringInverted?: boolean },
 ): void {
   const { runtime, tuning, state } = vehicle;
   switch (command.kind) {
     case "drift-start":
       if (vehicle.speedRaceMode?.kind === "grip") return;
       if (runtime.driftDecay <= 0) {
+        runtime.localControl = !!command.localControl;
+        if (runtime.localControl) {
+          runtime.triggerTimer = 0;
+          const direction = input.steeringInverted ? -command.direction : command.direction;
+          if (!beginLocalDrift(runtime, direction)) return;
+        }
         runtime.activeDrift = true;
         runtime.triggerPhase = true;
         runtime.driftTailLatch = runtime.localForwardSpeed > 0;
@@ -93,8 +113,13 @@ export function handleVehicleDrivingCommand(
       return;
     case "drift-stop":
       if (vehicle.speedRaceMode?.kind === "grip") return;
-      void command.active;
+      finishLocalDrift(runtime, runtime.activeDrift && runtime.driftTailLatch &&
+        !!runtime.driftGaugeWindow && !runtime.triggerPhase && !runtime.raceMotionLocked &&
+        runtime.localForwardSpeed > 5);
       vehicle.stopDrift();
+      return;
+    case "drift-boost":
+      if (canDriftBoost(vehicle)) startDriftInstantBoost(vehicle, true);
       return;
     case "use-item-or-booster":
       if (vehicle.itemMode) return;
@@ -112,7 +137,7 @@ export function handleVehicleDrivingCommand(
     case "forward-down":
       runtime.forwardOneShot = true;
       if (runtime.driftLifecycleB50 > 0 && vehicle.speedRaceMode?.kind !== "grip") {
-        startDriftInstantBoost(vehicle);
+        if (!runtime.jetScale || canDriftBoost(vehicle)) startDriftInstantBoost(vehicle, !!runtime.jetScale);
       } else if (vehicle.itemEffects?.consumeEscapeBoost()) {
         // Item races (ITEM_MODE.md C.5): UseExtendedAfterBooster(More) karts get
         // the same instant boost (state 2, driftBoostTick) after a water bubble.
@@ -120,6 +145,7 @@ export function handleVehicleDrivingCommand(
       }
       return;
     case "forward-up":
+      if (runtime.jetScale && runtime.physicsState === 2) return;
       if (runtime.physicsState < 13 || runtime.physicsState > 16) {
         runtime.physicsState = 0;
         runtime.stateRemainingMs = 0;
@@ -134,12 +160,22 @@ export function handleVehicleDrivingCommand(
   }
 }
 
-/** The drift-exit instant boost (瞬间加速): physics state 2 for `driftBoostTick` (0.5 s without one). */
-function startDriftInstantBoost(vehicle: DrivingCommandContext): void {
+/** Scale only local practice jets. The default duration is 0.5 s. */
+function startDriftInstantBoost(vehicle: DrivingCommandContext, local = false): void {
   const { runtime, tuning, state } = vehicle;
-  runtime.driftLifecycleB50 = 0;
-  runtime.driftLifecycleB44 = tuning.driftBoostTick
+  const older = local && (runtime.earlierBoost ?? 0) > 0;
+  const scale = local ? (older ? runtime.earlierScale : runtime.jetScale) ?? 1 : 1;
+  if (!older) {
+    runtime.driftLifecycleB50 = 0;
+    runtime.jetScale = undefined;
+  }
+  runtime.earlierBoost = 0;
+  runtime.earlierScale = undefined;
+  const duration = tuning.driftBoostTick
     ? float(float(tuning.driftBoostTick) / float(1000)) : float(0.5);
+  // Two quick taps should propel the kart for two bursts, even in one frame.
+  const carry = local && runtime.physicsState === 2 ? Math.min(duration * 1.1, runtime.driftLifecycleB44) : 0;
+  runtime.driftLifecycleB44 = float(duration * scale + carry);
   runtime.physicsState = 2;
   runtime.stateRemainingMs = 0;
   state.boostTime = 0;
@@ -462,7 +498,7 @@ export function isVehicleLowSpeedAutomaticResetActive(
 }
 
 export interface VehicleCancelControlsContext extends NitroSeamlessContext {
-  runtime: { triggerPhase: boolean; oneSubstepDrift: boolean };
+  runtime: { triggerPhase: boolean; oneSubstepDrift: boolean; localDrift?: LocalDrift };
   state: { drifting: boolean; driftDirection: number };
   stopDrift(): void;
   cancelControls(): void;
@@ -470,6 +506,7 @@ export interface VehicleCancelControlsContext extends NitroSeamlessContext {
 
 export function cancelVehicleControls(vehicle: VehicleCancelControlsContext): void {
   vehicle.stopDrift();
+  vehicle.runtime.localDrift = undefined;
   vehicle.nitroSeamlessRequest = false;
 }
 
@@ -485,6 +522,11 @@ export interface VehicleDriftStopContext {
   wheels: { roadDescriptor: unknown };
   runtime: {
     activeDrift: boolean;
+    localControl?: boolean;
+    triggerPhase?: boolean;
+    triggerTimer?: number;
+    driftDecay?: number;
+    driftTailLatch?: boolean;
     delayedDriftRequest: boolean;
     roadTransient: number;
     bodySpeed: number;
@@ -501,6 +543,15 @@ export function stopVehicleDrift(vehicle: VehicleDriftStopContext, surfaces: Veh
   }
   runtime.activeDrift = false;
   runtime.delayedDriftRequest = false;
+  if (runtime.localControl) {
+    // Return grip on finger-up (also on cancel), even during the entry impulse.
+    // A subsequent press must start its own timer, never inherit a partial one.
+    runtime.localControl = false;
+    runtime.triggerPhase = false;
+    runtime.triggerTimer = 0;
+    runtime.driftDecay = 0;
+    runtime.driftTailLatch = false;
+  }
 }
 
 export function setVehicleDriveSteeringSuppressed(vehicle: VehicleControlSettings, suppressed: boolean): void {

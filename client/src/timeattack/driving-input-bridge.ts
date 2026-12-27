@@ -212,6 +212,16 @@ export function routeTimeAttackRaceCommand(bridge: DrivingInputBridgeHost,
         host.handleSpeedReset(true);
       }
       return;
+    case "jet": {
+      const race = host.getLifecycle();
+      if (!dependencies.activeRace(race)) return;
+      if (race.isStartBoosterWindow(nowMs)) {
+        host.getPhysics().startRaceBooster();
+      } else if (race.phase === dependencies.racingPhase) {
+        host.getPhysics().handleDrivingCommand({ kind: "drift-boost" }, bridge.getDrivingSnapshot());
+      }
+      return;
+    }
     case "instant-acceleration":
     case "reorder-items":
       if (host.getLifecycle().phase === dependencies.racingPhase) {

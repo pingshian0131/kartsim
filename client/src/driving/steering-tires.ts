@@ -1,3 +1,4 @@
+import { updateLocalDrift, type LocalDriftRuntime } from "./local-drift";
 import type { SurfaceDescriptor, Vector3 } from "./continuous-motion";
 
 export interface SteeringInput {
@@ -21,7 +22,7 @@ export interface SteeringTireContext {
     steerLeanFactor: number;
     cornerDrawFactor: number;
   };
-  runtime: {
+  runtime: LocalDriftRuntime & {
     driveSteeringSuppressed: boolean;
     massGravityForce: number;
     localForwardSpeed: number;
@@ -32,6 +33,7 @@ export interface SteeringTireContext {
     steeringAngle: number;
     oneSubstepDrift: boolean;
     activeDrift: boolean;
+    localControl?: boolean;
     triggerPhase: boolean;
     triggerTimer: number;
     triggerRawSteer: number;
@@ -66,6 +68,7 @@ const float = Math.fround;
 const HALF_WHEELBASE = float(0.5);
 const PI = float(3.141592025756836);
 const PHYSICS_SUBSTEP = float(0.0020000000949949026);
+const PRACTICE_ENTRY_SECONDS = float(0.072);
 const ROAD_BLEND = [float(2), float(0.5)];
 const TIRE_ROAD_TABLE = [
   [120, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1],
@@ -97,7 +100,17 @@ export function applySteeringTireForces(context: SteeringTireContext, seconds: n
     float(lateralSpeed * lateralSpeed))));
   const direction = forwardSpeed > 0 ? float(1) : float(-1);
   const rawSteer = float(input.rawSteer);
-  const steer = float(rawSteer * (input.steeringInverted ? float(-1) : float(1)));
+  let steer = float(rawSteer * (input.steeringInverted ? float(-1) : float(1)));
+  const counter = runtime.localDrift ? updateLocalDrift(runtime, seconds, body.angularVelocity.y, steer) : 0;
+  if (runtime.localControl && runtime.activeDrift && groundSpeed > 5) {
+    // A digital key is always at full lock. Ease the input as the
+    // tail steps out, keeping full opposite lock for countersteering.
+    const slip = -steer * lateralSpeed / groundSpeed;
+    const yaw = steer * body.angularVelocity.y;
+    if (slip >= 0 && yaw >= 0) {
+      steer = float(steer * Math.max(0, 1 - 0.65 * slip - 0.25 * yaw));
+    }
+  }
   const maxSteerRadians = float(float(PI * float(tuning.maxSteerDeg)) / float(180));
   let steeringAngle = float(steer * maxSteerRadians);
   const speedConstraint = float(Math.abs(float(float(
@@ -109,6 +122,7 @@ export function applySteeringTireForces(context: SteeringTireContext, seconds: n
     steeringAngle = runtime.steeringEnvelope;
   else
     runtime.steeringEnvelope = steeringAngle;
+  if (counter !== 0) steeringAngle = float(counter * maxSteerRadians * 0.5);
   runtime.steeringAngle = steeringAngle;
 
   let frontGrip = float(0);
@@ -168,7 +182,8 @@ export function applySteeringTireForces(context: SteeringTireContext, seconds: n
           }
         }
       } else {
-        runtime.triggerTimer = float(tuning.driftTrigTime);
+        runtime.triggerTimer = runtime.localControl
+          ? Math.min(PRACTICE_ENTRY_SECONDS, float(tuning.driftTrigTime)) : float(tuning.driftTrigTime);
         runtime.driftDecay = float(runtime.triggerTimer * float(2));
         runtime.triggerRawSteer = rawSteer;
       }
@@ -236,6 +251,13 @@ export function applySteeringTireForces(context: SteeringTireContext, seconds: n
         rearGrip = float(float(tuning.driftSlipFactor) * rearGrip);
       }
       leanTorque = float(float(-float(frontGrip + rearGrip)) * float(tuning.driftLeanFactor));
+      // Apply lateral recovery at the center of mass, without adding roll or yaw.
+      if (runtime.localControl && runtime.activeDrift && road === 0 && tuning.driftSlipFactor < 1) {
+        const extraGrip = Math.min(1 - tuning.driftSlipFactor, 2.4 * lateralRatio * lateralRatio);
+        const correction = float(gravityForce * tuning.rearGripFactor * extraGrip * lateralRatio);
+        frontGrip = float(frontGrip - correction);
+        rearGrip = float(rearGrip - correction);
+      }
       if (!(runtime.bodySpeed > float(10))) leanTorque = float(leanTorque * float(0.5));
       if (motorcycle) {
         if (Math.abs(runtime.tireTransient) < float(float(6) * float(0.10999999940395355)))

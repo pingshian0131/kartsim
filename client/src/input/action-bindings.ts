@@ -1,3 +1,4 @@
+import { offline } from "../app/offline";
 import { DrivingAction } from "./driving-input";
 
 export interface ActionBinding {
@@ -85,6 +86,9 @@ export function keyboardActionsForCode(
   bindings: readonly ActionBinding[] = actionBindings,
 ): number[] {
   const scanCode = browserScanCode(code);
-  return scanCode === undefined ? []
+  const actions = scanCode === undefined ? []
     : bindings.filter(({ index }) => keyMap[index] === scanCode).map(({ action }) => action);
+  // Keep explicit remaps ahead of the local shortcut.
+  if (offline && code === "KeyC" && !actions.length) return [DrivingAction.Jet];
+  return actions;
 }

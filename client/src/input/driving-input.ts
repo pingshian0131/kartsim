@@ -1,3 +1,5 @@
+import { offline } from "../app/offline";
+
 /** Action IDs used by the downloaded client and its recorded input events. */
 export const DrivingAction = {
   SteerLeft: 0,
@@ -14,6 +16,8 @@ export const DrivingAction = {
   Reset: 11,
   ModeImpulsePositive: 25,
   ModeImpulseNegative: 26,
+  // Independent practice jet. It has no pedal or item state.
+  Jet: 27,
 } as const;
 
 export interface DrivingInputEvent {
@@ -24,9 +28,9 @@ export interface DrivingInputEvent {
 
 export type DrivingInputEffect =
   | { kind: "forward-down" | "forward-up" | "reverse-down" | "reverse-up" }
-  | { kind: "drift-start"; direction: 1 | -1 }
+  | { kind: "drift-start"; direction: 1 | -1; localControl?: boolean }
   | { kind: "drift-stop"; active: boolean }
-  | { kind: "use-item-or-booster" | "reorder-items" | "reset" | "instant-acceleration" }
+  | { kind: "jet" | "use-item-or-booster" | "reorder-items" | "reset" | "instant-acceleration" }
   | { kind: "unsupported-action"; action: number; down: boolean };
 
 export interface DrivingInputSnapshot {
@@ -52,6 +56,9 @@ export function setActionBits(word: number, onBit: number, offBit: number, enabl
  * A snapshot reuses one object, matching the released client's allocation pattern.
  */
 export class DrivingInputAccumulator {
+  constructor(private readonly practice = offline) {}
+
+  private practiceDirection = 0;
   leftHeld = false;
   rightHeld = false;
   rawDriftHeld = false;
@@ -102,6 +109,7 @@ export class DrivingInputAccumulator {
     this.rawDriftHeld = false;
     this.derivedDriftHeld = false;
     this.driftStartedThisHold = false;
+    this.practiceDirection = 0;
     this.forwardSource = 0;
     this.reverseSource = 0;
     this.actionMarkerWord = setActionBits(this.actionMarkerWord, 1, 2, false);
@@ -185,6 +193,9 @@ export class DrivingInputAccumulator {
         }
         this.updateDriftChord(event.down, report, event);
         return;
+      case DrivingAction.Jet:
+        if (event.down) report({ kind: "jet" }, event);
+        return;
       case DrivingAction.UseItemOrBooster:
         if (event.down) report({ kind: "use-item-or-booster" }, event);
         return;
@@ -203,6 +214,17 @@ export class DrivingInputAccumulator {
   }
 
   updateDriftChord(pressed: boolean, report: DrivingInputReporter, source: DrivingInputEvent): void {
+    if (this.practice && (source.sourceKind === "touch" || source.sourceKind === "keyboard")) {
+      // Direction can switch before the old key is up. Resolve the chord
+      // from the held keys, so the trailing key-up cannot end a new cut.
+      const next = this.rawDriftHeld ? this.rawSteer : 0;
+      if (next === this.practiceDirection) return;
+      if (this.practiceDirection) report({ kind: "drift-stop", active: this.rawDriftHeld }, source);
+      this.practiceDirection = next;
+      this.derivedDriftHeld = next !== 0;
+      if (next) report({ kind: "drift-start", direction: next > 0 ? 1 : -1, localControl: true }, source);
+      return;
+    }
     if (pressed) {
       if (!this.rawDriftHeld || this.rawSteer === 0 || this.driftStartedThisHold) return;
       this.driftStartedThisHold = true;
