@@ -1,6 +1,6 @@
 /** Public vehicle commands and the small state transitions they trigger. */
 
-import { beginLocalDrift, finishLocalDrift, type LocalDrift, type LocalDriftRuntime } from "./local-drift";
+import { beginLocalDrift, CUT_ANGLE, finishLocalDrift, type LocalDrift, type LocalDriftRuntime } from "./local-drift";
 
 const float = Math.fround;
 
@@ -97,6 +97,8 @@ export function handleVehicleDrivingCommand(
   switch (command.kind) {
     case "drift-start":
       if (vehicle.speedRaceMode?.kind === "grip") return;
+      // A direction edge during the same slide is already in rawSteer.
+      if (command.localControl && runtime.activeDrift && runtime.localDrift?.phase === "slide") return;
       if (runtime.driftDecay <= 0) {
         runtime.localControl = !!command.localControl;
         if (runtime.localControl) {
@@ -113,6 +115,10 @@ export function handleVehicleDrivingCommand(
       return;
     case "drift-stop":
       if (vehicle.speedRaceMode?.kind === "grip") return;
+      // Preserve short direction taps for light jets. Once sideways, steering
+      // through neutral or the opposite arrow must not split a held drift.
+      if (command.active && runtime.localDrift?.phase === "slide" &&
+          runtime.localDrift.elapsed >= 0.12 && runtime.localDrift.peak >= CUT_ANGLE) return;
       finishLocalDrift(runtime, runtime.activeDrift && runtime.driftTailLatch &&
         !!runtime.driftGaugeWindow && !runtime.triggerPhase && !runtime.raceMotionLocked &&
         runtime.localForwardSpeed > 5);

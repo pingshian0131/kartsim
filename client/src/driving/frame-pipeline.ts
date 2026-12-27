@@ -1,4 +1,4 @@
-import type { LocalDrift } from "./local-drift";
+import { AIR_GRACE, type LocalDrift } from "./local-drift";
 import type { DrivingInput, Vector3 } from "./continuous-motion";
 
 /** The collaborators read or called by one AL physics substep. */
@@ -119,8 +119,24 @@ export function advancePhysicsSubstep(
   vehicle.applyResetSurfaceRequest();
   if (full3DRail) vehicle.applyFull3DRail(seconds, input, track, force, torque);
 
-  if (vehicle.runtime.localDrift && (!vehicle.wheels.grounded || full3DRail || itemSpin ||
-      vehicle.runtime.driveSteeringSuppressed)) vehicle.runtime.localDrift = undefined;
+  const slide = vehicle.runtime.localDrift;
+  let coasting = false;
+  if (slide) {
+    if (full3DRail || itemSpin || vehicle.runtime.driveSteeringSuppressed || vehicle.runtime.raceMotionLocked) {
+      vehicle.runtime.localDrift = undefined;
+    } else if (!vehicle.wheels.grounded) {
+      // Preserve the original hold across a short crest. No tire force,
+      // gauge, elapsed slide time, cut or second entry impulse in free fall.
+      slide.air = (slide.air ?? 0) + seconds;
+      slide.trim = undefined;
+      coasting = slide.phase === "slide" && vehicle.runtime.activeDrift &&
+        !vehicle.runtime.triggerPhase && !vehicle.runtime.mrContact && !vehicle.runtime.hwContact &&
+        vehicle.runtime.localForwardSpeed > 5 && slide.air <= AIR_GRACE + 1e-6;
+      if (!coasting) vehicle.runtime.localDrift = undefined;
+    } else if (slide.air) {
+      slide.air = 0;
+    }
+  }
 
   if (vehicle.wheels.grounded || vehicle.runtime.mrContact || vehicle.runtime.hwContact) {
     if (!full3DRail) {
@@ -156,7 +172,7 @@ export function advancePhysicsSubstep(
     vehicle.applyBoosterChargeSurface();
   } else if (!full3DRail) {
     vehicle.applyAirState(force, torque);
-    vehicle.runtime.activeDrift = false;
+    if (!coasting) vehicle.runtime.activeDrift = false;
     vehicle.runtime.oneSubstepDrift = false;
     vehicle.runtime.triggerPhase = false;
     vehicle.runtime.steeringEnvelope = 0;

@@ -218,6 +218,12 @@ export class DrivingInputAccumulator {
       // Direction can switch before the old key is up. Resolve the chord
       // from the held keys, so the trailing key-up cannot end a new cut.
       const next = this.rawDriftHeld ? this.rawSteer : 0;
+      // A held corner can survive steering through neutral. Always deliver
+      // the final key-up even if the last arrow was lifted first.
+      if (!this.rawDriftHeld && source.action === DrivingAction.Drift && !this.practiceDirection) {
+        report({ kind: "drift-stop", active: false }, source);
+        return;
+      }
       if (next === this.practiceDirection) return;
       if (this.practiceDirection) report({ kind: "drift-stop", active: this.rawDriftHeld }, source);
       this.practiceDirection = next;

@@ -72,7 +72,8 @@ export class DriftMeter {
       this.needle.setAttribute("transform", `rotate(${Math.min(degrees / MAX_ANGLE, 1) * 90} 10 104)`);
     }
     const label = jets ? (this.mobile ? "小噴" : "C ") + "×" + jets
-      : drift?.phase === "cut" ? "反打"
+      : drift?.phase === "cut" ? "斷位"
+      : drift?.trim ? "修角"
       : slip >= DEEP_ANGLE ? "重甩" : slip >= CUT_ANGLE ? "可斷位" : slip >= LIGHT_ANGLE ? "輕甩" : "";
     if (label !== this.lastLabel) this.jets.textContent = this.lastLabel = label;
   }

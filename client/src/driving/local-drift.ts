@@ -4,6 +4,9 @@ export const CUT_ANGLE = 7;
 export const DEEP_ANGLE = 24;
 const LINK_TIME = 0.36;
 const JET_WINDOW = 0.75;
+const TRIM_RELEASE_GRACE = 0.075;
+const CUT_HOLD_LIMIT = 0.24;
+export const AIR_GRACE = 0.12;
 
 export interface LocalDrift {
   phase: "slide" | "exit" | "cut";
@@ -11,6 +14,8 @@ export interface LocalDrift {
   elapsed: number;
   peak: number;
   entry: number;
+  air?: number;
+  trim?: { start: number; held: number; neutral: number };
 }
 
 export interface LocalDriftRuntime {
@@ -61,7 +66,7 @@ export function finishLocalDrift(r: LocalDriftRuntime, valid: boolean): void {
     if (d.elapsed < 0.04) r.localDrift = undefined;
     return;
   }
-  if (!valid || d.peak < LIGHT_ANGLE || d.elapsed < 0.072) {
+  if (!valid || d.air || d.peak < LIGHT_ANGLE || d.elapsed < 0.072) {
     r.localDrift = undefined;
     return;
   }
@@ -70,6 +75,17 @@ export function finishLocalDrift(r: LocalDriftRuntime, valid: boolean): void {
   if (gained >= 1 || (d.elapsed >= 0.12 && d.peak >= CUT_ANGLE)) {
     if (d.peak >= CUT_ANGLE || !(r.driftLifecycleB50 > 0))
       bankJet(r, d.peak < CUT_ANGLE ? 0.7 : d.peak < DEEP_ANGLE ? 1 : 1.1);
+  }
+  // Returning to the original direction keeps the slide. Releasing DRIFT
+  // during a deliberate correction confirms the cut, even if steer lifted first.
+  const trim = d.trim;
+  d.trim = undefined;
+  if (trim && trim.held >= 0.04 && trim.held <= CUT_HOLD_LIMIT &&
+      trim.start >= 4 && d.peak >= CUT_ANGLE) {
+    d.phase = "cut";
+    d.entry = trim.start;
+    d.elapsed = Math.min(0.1, trim.held);
+    return;
   }
   d.phase = "exit";
   d.elapsed = 0;
@@ -93,6 +109,13 @@ export function updateLocalDrift(r: LocalDriftRuntime, seconds: number, yaw: num
   const slip = slipDegrees(r.localForwardSpeed, r.localRightSpeed ?? 0) * d.direction;
   if (d.phase === "slide") {
     d.peak = Math.max(d.peak, slip);
+    if (steer * d.direction < 0) {
+      const trim = d.trim ??= { start: slip, held: 0, neutral: 0 };
+      trim.held += seconds;
+      trim.neutral = 0;
+    } else if (d.trim && (steer !== 0 || (d.trim.neutral += seconds) > TRIM_RELEASE_GRACE)) {
+      d.trim = undefined;
+    }
     return 0;
   }
   if (d.elapsed > 0.26 || steer * d.direction > 0) {

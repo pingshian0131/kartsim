@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DrivingAction, DrivingInputAccumulator } from "../input/driving-input";
 import { canDriftBoost } from "./vehicle-commands";
-import { createSpeedDriver } from "./item-test-fixtures";
+import { createSpeedDriver, flatTrack } from "./item-test-fixtures";
 import { slipDegrees } from "./local-drift";
 
 const { SteerLeft, SteerRight, Drift, Forward, Jet } = DrivingAction;
@@ -30,7 +30,14 @@ function practice(sourceKind: "keyboard" | "touch", kart = 373, frame = 16, left
   };
   const angle = () => Math.abs(slipDegrees(r.localForwardSpeed, r.localRightSpeed));
   const count = () => canDriftBoost(car) ? (r.earlierBoost > 0 ? 2 : 1) : 0;
-  return { car, r, key, advance, turn, counter, enter, angle, count, driver };
+  const air = (ms: number) => {
+    const gap = { ...flatTrack, rayQuery: () => undefined };
+    // Launch off a crest so the wheels meet the plane again after the gap.
+    car.body.linearVelocity.y = ms * 0.028;
+    for (let i = 0; i < ms; i += frame)
+      car.update(driver.nowMs += Math.min(ms - i, frame), snapshot(), gap);
+  };
+  return { car, r, key, advance, turn, counter, enter, angle, count, driver, air };
 }
 
 test("entry must earn real slip, and deeper turns charge more with a speed cost", () => {
@@ -62,10 +69,12 @@ test("real countersteer earns a second jet only after slip contracts, on both in
       if (source === "touch") key(turn, false);
       key(counter, true);
       if (source === "keyboard") key(turn, false); // overlapping key up
-      assert.equal(r.localDrift.phase, "cut");
+      assert.equal(r.localDrift.phase, "slide");
       advance(60);
-      assert.equal(count(), 1);
+      assert.equal(count(), 0);
       key(Drift, false);
+      assert.equal(r.localDrift.phase, "cut");
+      assert.equal(count(), 1);
       key(counter, false);
       advance(160);
       assert.ok(angle() < 0.82 * entry);
@@ -77,6 +86,95 @@ test("real countersteer earns a second jet only after slip contracts, on both in
       }
       assert.ok(Math.abs(r.driftLifecycleB44 - 1) < 0.001);
       assert.deepEqual(car.timeAttackSpeedSlots().slice(0, 2), [6, 6]);
+    }
+});
+
+test("held turns survive a full meter for ten seconds with no unearned jets", () => {
+  for (const source of ["touch", "keyboard"] as const) for (const kart of [1, 373])
+    for (const left of [true, false]) {
+      const { car, r, key, turn, advance, angle, count } = practice(source, kart, 16, left);
+      for (const axis of ["x", "z"]) car.body.linearVelocity[axis] = car.body.forward[axis] * (250 / 3.6);
+      key(turn, true);
+      key(Drift, true);
+      const slide = r.localDrift;
+      for (let i = 0; i < 100; i++) {
+        advance(100);
+        assert.equal(r.activeDrift, true);
+        assert.equal(r.localDrift, slide);
+        assert.equal(count(), 0);
+        if (i >= 20) assert.ok(angle() > 32 && angle() < 50);
+      }
+      assert.ok(slide.peak > 42 && slide.peak < 60);
+      key(Drift, false);
+      assert.equal(r.activeDrift, false);
+      assert.equal(count(), 1);
+    }
+});
+
+test("repeated corrections keep the initial drift and allow a final cut in either release order", () => {
+  for (const source of ["touch", "keyboard"] as const) for (const left of [true, false])
+    for (const frame of [8, 16, 33]) {
+      const { r, key, advance, turn, counter, angle, count } = practice(source, 373, frame, left);
+      key(Drift, true);
+      key(turn, true);
+      advance(900);
+      const slide = r.localDrift;
+      for (let i = 0; i < 3; i++) {
+        const before = angle();
+        key(turn, false);
+        advance(16);
+        key(counter, true);
+        advance(100);
+        assert.ok(angle() < before - 2);
+        assert.equal(count(), 0);
+        assert.equal(r.localDrift, slide);
+        assert.equal(r.activeDrift, true);
+        assert.equal(r.triggerPhase, false);
+        key(counter, false);
+        key(turn, true);
+        advance(650);
+        assert.ok(angle() > 25);
+      }
+      key(turn, false);
+      key(counter, true);
+      advance(105);
+      if (left) { key(counter, false); advance(32); }
+      key(Drift, false);
+      if (!left) key(counter, false);
+      advance(160);
+      assert.equal(count(), 2);
+    }
+});
+
+test("brief loss of contact resumes without re-entry or airborne gauge, long jumps and releases cancel", () => {
+  for (const source of ["touch", "keyboard"] as const)
+    for (const mode of ["gap", "bump", "limit", "jump", "release", "cancel", "reset"]) {
+      const { car, r, key, advance, turn, air, count } = practice(source);
+      key(turn, true);
+      key(Drift, true);
+      advance(600);
+      const slide = r.localDrift, pending = r.pendingGauge, elapsed = slide.elapsed;
+      air(mode === "gap" ? 2 : mode === "limit" ? 120 : mode === "jump" ? 180 : 64);
+      assert.equal(car.wheels.grounded, false);
+      assert.equal(r.pendingGauge, pending);
+      assert.equal(slide.elapsed, elapsed);
+      if (mode === "release") key(Drift, false);
+      if (mode === "cancel") car.cancelControls();
+      if (mode === "reset") car.reset(0, 0.3, 0, 0);
+      advance(200);
+      assert.equal(count(), 0);
+      if (mode !== "reset") assert.equal(car.wheels.grounded, true);
+      if (mode === "gap" || mode === "bump" || mode === "limit") {
+        assert.equal(r.localDrift, slide);
+        assert.equal(r.activeDrift, true);
+        assert.equal(r.triggerPhase, false);
+        assert.ok(r.pendingGauge > pending);
+        key(Drift, false);
+        assert.equal(count(), 1);
+      } else {
+        assert.equal(car.runtime.activeDrift, false);
+        assert.equal(car.runtime.localDrift, undefined);
+      }
     }
 });
 

@@ -102,12 +102,19 @@ export function applySteeringTireForces(context: SteeringTireContext, seconds: n
   const rawSteer = float(input.rawSteer);
   let steer = float(rawSteer * (input.steeringInverted ? float(-1) : float(1)));
   const counter = runtime.localDrift ? updateLocalDrift(runtime, seconds, body.angularVelocity.y, steer) : 0;
+  const trim = runtime.localDrift?.trim;
+  const correcting = trim && trim.neutral === 0;
   if (runtime.localControl && runtime.activeDrift && groundSpeed > 5) {
     // A digital key is always at full lock. Ease the input as the
     // tail steps out, keeping full opposite lock for countersteering.
     const slip = -steer * lateralSpeed / groundSpeed;
     const yaw = steer * body.angularVelocity.y;
-    if (slip >= 0 && yaw >= 0) {
+    if (correcting) {
+      // Brake yaw progressively so a short nudge adjusts the line without
+      // kicking the kart into a new drift in the opposite direction.
+      const remaining = Math.max(0, -yaw * 0.65 - slip * 2);
+      steer = float(steer * Math.min(0.5, 0.28 + 3 * trim.held, remaining * 0.5));
+    } else if (slip >= 0 && yaw >= 0) {
       steer = float(steer * Math.max(0, 1 - 0.65 * slip - 0.25 * yaw));
     }
   }
@@ -250,10 +257,21 @@ export function applySteeringTireForces(context: SteeringTireContext, seconds: n
         frontGrip = float(float(tuning.driftSlipFactor) * frontGrip);
         rearGrip = float(float(tuning.driftSlipFactor) * rearGrip);
       }
+      if (correcting && runtime.localControl && runtime.activeDrift && road === 0) {
+        const grip = Math.min(1, 0.55 + 6 * trim.held);
+        frontGrip = float(frontGrip + grip * (gravityForce * tuning.frontGripFactor *
+          (steer * maxSteerRadians - lateralRatio - frontYaw) - frontGrip));
+        rearGrip = float(rearGrip + grip * (gravityForce * tuning.rearGripFactor *
+          (-lateralRatio + rearYaw) - rearGrip));
+      }
       leanTorque = float(float(-float(frontGrip + rearGrip)) * float(tuning.driftLeanFactor));
       // Apply lateral recovery at the center of mass, without adding roll or yaw.
-      if (runtime.localControl && runtime.activeDrift && road === 0 && tuning.driftSlipFactor < 1) {
-        const extraGrip = Math.min(1 - tuning.driftSlipFactor, 2.4 * lateralRatio * lateralRatio);
+      if (runtime.localControl && runtime.activeDrift && !correcting && road === 0 && tuning.driftSlipFactor < 1) {
+        const holding = runtime.localDrift?.phase === "slide" && steer * runtime.localDrift.direction > 0;
+        // As speed falls, taper the centering force instead of pulling the
+        // tail in despite a held turn. Keep the high-speed spin protection.
+        const gain = holding ? Math.max(0.45, Math.min(2.4, 2.4 * (groundSpeed / 38) ** 3)) : 2.4;
+        const extraGrip = Math.min(1 - tuning.driftSlipFactor, gain * lateralRatio * lateralRatio);
         const correction = float(gravityForce * tuning.rearGripFactor * extraGrip * lateralRatio);
         frontGrip = float(frontGrip - correction);
         rearGrip = float(rearGrip - correction);
