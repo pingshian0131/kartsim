@@ -61,14 +61,17 @@ function mirrorCheck(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   define: { __AI_RUNTIME_VERSION__: JSON.stringify(aiRuntimeVersion()) },
   plugins: [mirrorCheck()],
   publicDir: mirrorDir,
   build: {
     copyPublicDir: false, target: "es2022",
     // 地图工坊是第二个页面（editor.html）。
-    rollupOptions: { input: { main: fileURLToPath(new URL("index.html", import.meta.url)), editor: fileURLToPath(new URL("editor.html", import.meta.url)) } },
+    rollupOptions: { input: {
+      main: fileURLToPath(new URL("index.html", import.meta.url)),
+      ...(mode === "macos" ? {} : { editor: fileURLToPath(new URL("editor.html", import.meta.url)) }),
+    } },
   },
   server: {
     host: "127.0.0.1",
@@ -77,7 +80,7 @@ export default defineConfig({
     fs: { allow: [projectDir, mirrorDir] },
     ...lan,
   },
-});
+}));
 
 /** Stamp the physics/data actually bundled, including uncommitted local rule changes. */
 function aiRuntimeVersion(): string {

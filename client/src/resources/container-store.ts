@@ -106,6 +106,8 @@ export interface ContainerStoreOptions {
    * off for the session.
    */
   readonly rangeReads?: boolean;
+  /** Packaged desktop client: every container already exists on disk. */
+  readonly diskRanges?: boolean;
   /** Disk for the blocks range reads keep in OPFS (default KEPT_BLOCK_BYTES). */
   readonly keptBlockBytes?: number;
 }
@@ -200,6 +202,7 @@ export class ContainerStore {
   private readonly listeners = new Set<(progress: ContainerProgress) => void>();
   private directoryPromise?: Promise<DirectoryHandle>;
   private rangeReads: boolean;
+  private readonly diskRanges: boolean;
   /** Containers known to be whole in OPFS, and the first OPFS look of the others. */
   private readonly complete = new Set<string>();
   private readonly presence = new Map<string, Promise<boolean>>();
@@ -226,12 +229,18 @@ export class ContainerStore {
     this.manifest = options.manifest;
     this.baseUrl = (options.dataBaseUrl ?? `/${options.manifest.version}`).replace(/\/$/, "");
     this.fetcher = options.fetcher ?? browserFetch;
-    this.storage = options.storage ?? defaultStorage();
+    this.storage = options.storage ?? (options.diskRanges ? {
+      async getDirectory(): Promise<never> { throw new Error("Desktop resources are read-only."); },
+    } : defaultStorage());
     this.localDirectory = options.localDirectory;
     this.onProgress = options.onProgress;
     this.fallbackWriter = options.fallbackWriter;
     this.rangeReads = options.rangeReads ?? true;
-    this.keptLimit = options.keptBlockBytes ?? KEPT_BLOCK_BYTES;
+    this.diskRanges = options.diskRanges ?? false;
+    this.keptLimit = this.diskRanges ? 0 : options.keptBlockBytes ?? KEPT_BLOCK_BYTES;
+    // Use the in-memory block cache and request coalescing, without a second
+    // multi-GB copy of local assets in browser storage.
+    if (this.diskRanges) this.keptIndex = new Map();
     this.byName = new Map(options.manifest.files.map(file => [file.name.toLowerCase(), file]));
   }
 
@@ -266,6 +275,7 @@ export class ContainerStore {
   async readRange(name: string, start: number, end: number): Promise<ArrayBuffer> {
     const file = this.spec(name);
     safeRange(start, end, file.size);
+    if (this.diskRanges) return this.readBlocks(file, start, end);
     const log = (globalThis as { __KART_READ_LOG__?: unknown }).__KART_READ_LOG__;
     if (Array.isArray(log)) log.push([file.name, start, end, performance.now()]);
     // The kept blocks are listed (and the useless ones removed) with the first read.
@@ -302,7 +312,7 @@ export class ContainerStore {
    * whole. Cached containers are skipped; failures are left to the reads.
    */
   async prefetch(ranges: Readonly<Record<string, ReadonlyArray<readonly [number, number]>>>): Promise<void> {
-    if (!this.rangeReads) return;
+    if (this.diskRanges || !this.rangeReads) return;
     const pending: Promise<unknown>[] = [];
     await Promise.all(Object.entries(ranges).map(async ([name, list]) => {
       const file = this.byName.get(name.toLowerCase());
@@ -331,6 +341,7 @@ export class ContainerStore {
       const file = this.spec(name);
       return [file.name.toLowerCase(), file] as const;
     })).values()];
+    if (this.diskRanges) return;
     let next = 0;
     const worker = async () => {
       while (next < files.length) {
@@ -353,6 +364,7 @@ export class ContainerStore {
    * not listed.
    */
   async cachedNames(): Promise<Set<string>> {
+    if (this.diskRanges) return new Set(this.manifest.files.map(file => file.name));
     const directory = await this.directory();
     const cached = new Set<string>();
     const check = async (file: ContainerSpec) => {
@@ -373,6 +385,7 @@ export class ContainerStore {
    * downloads it again. Returns whether a copy was removed.
    */
   async remove(name: string): Promise<boolean> {
+    if (this.diskRanges) return false;
     const file = this.spec(name);
     const directory = await this.directory();
     this.forget(file.name.toLowerCase());
@@ -389,6 +402,7 @@ export class ContainerStore {
    */
   async ensure(name: string, options: { background?: boolean } = {}): Promise<Blob> {
     const file = this.spec(name);
+    if (this.diskRanges) return new Blob([await this.readRange(name, 0, file.size)]);
     const key = file.name.toLowerCase();
     let pending = this.inFlight.get(key);
     if (!pending) {

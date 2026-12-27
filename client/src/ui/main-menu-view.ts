@@ -1,3 +1,4 @@
+import { offline } from "../app/offline";
 import { drawAtlasUv } from "./atlas-slice";
 import { lobbyIllustrations, loadingArt } from "./season-art";
 import { CanvasHitController, type CanvasHitRegion } from "./canvas-hit-controller";
@@ -899,6 +900,8 @@ export class MainMenuView {
   }
 
   private action(name: string): (() => void) | undefined {
+    if (offline && ["timeAttackCompetitiveBtn", "timeAttack_competitive", "timeAttack_train_vs",
+      "timeAttack_ranking", "cat_riderSchool", "replay_league", "replay_other"].includes(name)) return undefined;
     if (name === "timeAttackCompetitiveBtn" || name === "timeAttack_competitive")
       return this.options.onCompetitive ?? this.options.onRanking ?? this.options.onTimeAttack;
     if (name === "timeAttack_train_vs") return this.options.onDuel;

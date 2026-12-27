@@ -1,3 +1,4 @@
+import { offline } from "../app/offline";
 import type { UiRectangle } from "./scrollbar";
 import { loadTaskbarAssets, type TaskbarAssetLibrary } from "./taskbar-assets";
 import { gameLocale, tr } from "../i18n/locale";
@@ -146,6 +147,7 @@ export class Taskbar {
         shortcuts:o.shortcuts?.(), close:()=>this.closeMenu(),
         action:name => {
           if(name==="riderGuide")return o.onRiderGuide;
+          if(offline && (name==="goKartPass" || name==="선물함")) return;
           if(name==="goKartPass")return o.onKartPass;
           if(name==="선물함")return o.onGiftBox;
           if(name==="endUpButton")return o.onQuit;
@@ -324,8 +326,9 @@ export class Taskbar {
     if (name === "startButton" && this.options.library) return () => { void this.openMenu(); };
     if (name === "설정") return this.options.onSettings;
     if (name === "파츠") return this.options.onGarage;
-    if (name === "마이룸") return this.options.onHouse;
     if (name === "singleplay") return this.options.onSinglePlayer;
+    if (offline) return undefined;
+    if (name === "마이룸") return this.options.onHouse;
     if (name === "multiplay") return this.options.onMultiplayer;
     if (name === "gotoHome") return this.options.onHome;
     if (name === "상점") return this.options.onShop;

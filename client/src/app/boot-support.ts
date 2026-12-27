@@ -1,3 +1,5 @@
+import { offline } from "./offline";
+
 export interface StartupCatalog {
   karts: { itemId: number; systemKey?: string; path: string; title?: string }[];
   characters: { itemId: number; path: string }[];
@@ -175,6 +177,7 @@ export async function reloadIfOutdatedEntry(deadlineMs = 3_000): Promise<boolean
 
 /** Reloads only when a new versioned entry script is detected. */
 export function watchFrontendVersion(canReload: () => boolean): () => void {
+  if (offline) return () => {};
   const currentScript = document.querySelector<HTMLScriptElement>(
     'script[type="module"][src]')?.src;
   if (!currentScript) return () => {};

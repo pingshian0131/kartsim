@@ -452,3 +452,26 @@ test("a whole download short of space frees the kept blocks first", async () => 
   assert.deepEqual([...keptRuns(directory)], []);
   assert.equal(directory.files.get("whole.rho")?.length, 2 * MiB);
 });
+
+test("desktop reads even small archives by range, caches blocks in RAM and never opens OPFS", async () => {
+  const bytes = content(4096, 21);
+  const { fetcher, requests } = server({ "test.rho": bytes });
+  let opened = false;
+  const desktop = new ContainerStore({
+    diskRanges: true, fetcher,
+    manifest: { version: "p3553", revision: "r", files: [
+      { name: "test.rho", size: bytes.length, mtimeMs: 0, sha256: "abc" },
+    ] },
+    storage: { getDirectory: async () => { opened = true; throw new Error("unexpected OPFS"); } },
+  });
+  assert.deepEqual(await desktop.cachedNames(), new Set(["test.rho"]));
+  assert.equal(await desktop.remove("test.rho"), false);
+  await desktop.preload(["test.rho"]);
+  await desktop.prefetch({ "test.rho": [[0, bytes.length]] });
+  assert.deepEqual(requests, []);
+  assert.deepEqual(await read(desktop, "test.rho", 9, 90), bytes.slice(9, 90));
+  assert.deepEqual(await read(desktop, "test.rho", 0, bytes.length), bytes);
+  await desktop.keptBlocksSettled();
+  assert.deepEqual(requests, ["test.rho bytes=0-4095"]);
+  assert.equal(opened, false);
+});

@@ -1,3 +1,4 @@
+import { offline } from "../app/offline";
 import { tr } from "../i18n/locale";
 import type { MessengerLibrary } from "../ui/messenger-art";
 import { messengerTrayAlert } from "../ui/messenger-tray";
@@ -306,6 +307,10 @@ export async function enterTimeAttackReady(
       onQuit: async () => {
         if (controller.multiplayer) return tellPlayer(host.hud, "请先离开多人游戏");
         const { confirmGame } = await import("../ui/game-popups");
+        if (offline) {
+          if (await confirmGame("结束", "退出游戏？", "确定", "取消", { root: host.root })) window.close();
+          return;
+        }
         if (await confirmGame("结束", "退出游戏并返回登录界面？", "确定", "取消", {root:host.root}) && !controller.disposed)
           await (await import("../app/account-startup")).logoutAccount(host.root);
       },
@@ -324,7 +329,7 @@ export async function enterTimeAttackReady(
         suspendReadyMenus(controller as ReadyMenusController, !visible);
       },
     });
-    ensureReadyNoticer(controller as ReadyMenusController);
+    if (!offline) ensureReadyNoticer(controller as ReadyMenusController);
 
     const view = await dependencies.loadReadyView({
       library,

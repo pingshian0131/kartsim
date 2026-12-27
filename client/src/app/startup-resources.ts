@@ -1,3 +1,4 @@
+import { offline } from "./offline";
 import { tr } from "../i18n/locale";
 import { installResourceManager, type ResourceLibraryApi, type ResourceStoreApi } from "../resources/resource-manager";
 import type { Rho5PackSpec } from "../resources/resource-groups";
@@ -155,6 +156,7 @@ function installHomeResources(mounted: MountedStartupSources, library: unknown,
   const lookup = library as Partial<ResourceLibraryApi>;
   const manager = installResourceManager(store, indexes?.rho5 ?? [],
     typeof lookup.entriesUnderCanonicalPrefix === "function" ? lookup as ResourceLibraryApi : undefined);
+  if (offline) return undefined;
   return () => {
     void manager.ready.then(() => {
       const home = manager.group("home");
@@ -203,7 +205,7 @@ export async function loadStartupResources(
       host.hud.setStartupProgress(progress.update(work, current, total), message);
   };
   try {
-    const localSource = dependencies.localResourcesSupported()
+    const localSource = !offline && dependencies.localResourcesSupported()
       ? (await dependencies.recoverLocalSource()) ??
         (await host.hud.chooseResourceSource(dependencies.defaultSourceName))
       : undefined;
@@ -241,7 +243,7 @@ export async function loadStartupResources(
       throw new Error(library.errors[0] ?? "没有成功读取任何资源文件。");
     }
     // 地图工坊的本机草稿与已发布地图：只登记条目，比赛时才下载。
-    void installCustomMaps(library);
+    if (!offline) void installCustomMaps(library);
     // Startup reads what it needs by range; the 首页 group downloads whole
     // once the home screen is open, everything else when a page needs it
     // (tracks when a race loads) or from the 资源下载 panel.
@@ -262,8 +264,8 @@ export async function loadStartupResources(
     if (!host.assets.isCurrent(generation)) return;
 
     warm.home();
-    report("account", 0, 1, tr("正在连接账号服务，请完成登录"));
-    if (dependencies.ensureAccount) {
+    if (!offline && dependencies.ensureAccount) {
+      report("account", 0, 1, tr("正在连接账号服务，请完成登录"));
       await dependencies.ensureAccount();
       if (!host.assets.isCurrent(generation)) return;
     }
@@ -276,7 +278,7 @@ export async function loadStartupResources(
           loaded = await profile;
           break;
         } catch (error) {
-          if (!dependencies.retryProfile || !host.assets.isCurrent(generation)) throw error;
+          if (offline || !dependencies.retryProfile || !host.assets.isCurrent(generation)) throw error;
           await dependencies.retryProfile(error);
           if (!host.assets.isCurrent(generation)) return;
           profile = dependencies.loadProfile();
@@ -304,10 +306,12 @@ export async function loadStartupResources(
 
     if (library.errors[0]) host.hud.showDebugText(library.errors[0], "error");
     else if (library.warnings[0]) host.hud.showDebugText(library.warnings[0]);
-    host.hud.showDebugText(
-      tr("已读取资源：{0} 个容器，{1} 个文件", { "0": library.archives.length, "1": library.files.length }),
-    );
-    host.hud.showDebugText(tr("已加载发布版档案索引，物理容器按需缓存"));
+    if (!offline) {
+      host.hud.showDebugText(
+        tr("已读取资源：{0} 个容器，{1} 个文件", { "0": library.archives.length, "1": library.files.length }),
+      );
+      host.hud.showDebugText(tr("已加载发布版档案索引，物理容器按需缓存"));
+    }
     if (localSource) {
       host.hud.showDebugText(
         tr("优先读取本地 {0}，不匹配的容器使用在线资源", { "0": localSource.name }),
@@ -327,7 +331,7 @@ export async function loadStartupResources(
     if (downloadHome) setTimeout(() => {
       if (host.assets.isCurrent(generation)) downloadHome();
     }, HOME_DOWNLOAD_DELAY_MS);
-    const registerRider = dependencies.needsRiderRegistration
+    const registerRider = !offline && dependencies.needsRiderRegistration
       ? dependencies.needsRiderRegistration() : dependencies.localNickname() === "";
     if (registerRider) await host.applyNewRiderRegistration();
   } catch (error) {

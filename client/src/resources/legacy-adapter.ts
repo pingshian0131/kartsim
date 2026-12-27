@@ -1,3 +1,4 @@
+import { offline } from "../app/offline";
 import { loadArchiveIndex, type ArchiveIndex } from "./archive-index";
 import {
   ContainerStore,
@@ -39,6 +40,7 @@ export async function loadLegacyResourceBundle(
   const archiveIndexes = await loadArchiveIndex(manifest, options.fetcher);
   const store = new ContainerStore({
     manifest,
+    diskRanges: offline,
     storage: options.storage,
     fetcher: options.fetcher,
     localDirectory,

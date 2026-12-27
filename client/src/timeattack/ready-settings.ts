@@ -1,3 +1,4 @@
+import { offline } from "../app/offline";
 import { tr } from "../i18n/locale";
 import { settingsResourceEntry } from "../ui/resource-panel";
 import type { ReadyOptions } from "./ready-flow";
@@ -111,7 +112,7 @@ export async function openReadySettings(controller: ReadySettingsController,
       onCancel: () => controller.host.closeSettings(),
       onActivate: () => controller.host.getInterfaceAudio()?.playClick(),
       // 变更设置 → 资源下载: the window stays reachable after its top-bar button hides.
-      onResources: settingsResourceEntry(controller.host.root, {
+      onResources: offline ? undefined : settingsResourceEntry(controller.host.root, {
         onActivate: () => controller.host.getInterfaceAudio()?.playClick(),
       }),
     });

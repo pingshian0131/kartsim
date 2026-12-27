@@ -1,5 +1,6 @@
 import { translateItemName } from "../i18n/item-names";
-import { tr } from "../i18n/locale";
+import { offline } from "../app/offline";
+import { gameLocale, tr } from "../i18n/locale";
 /**
  * The 赛道对决 / 练习目标 tabs of the single-player 计时赛 window
  * (stage_timeAttackReady): the release Web build hid them (ready-options
@@ -251,7 +252,11 @@ export async function installReadyMissions(view: MissionReadyView, deps: ReadyMi
     return;
   }
   if (!session) {
-    state.loadError = tr("登录后可查看练习目标与赛道对决。");
+    state.loadError = offline ? {
+      "zh-CN": "单机练习 · 按 F5 开始，Esc 暂停。成绩保存在本机。",
+      en: "Offline · F5 to start, Esc to pause. Local saves.",
+      ko: "오프라인 연습 · F5 시작, Esc 일시정지. 기록은 기기에 저장됩니다.",
+    }[gameLocale()] : tr("登录后可查看练习目标与赛道对决。");
     return;
   }
   try {
@@ -415,7 +420,7 @@ function missionNodeVisible(view: MissionReadyView, node: Node, parent: Node | u
   if (!state?.templates || random) return deps.visible(node, view.hasReplay, view.reverseTrack, random);
   const duelTab = state.tab === "duel";
   if (name === "rvs" && duelTab && state.data?.duel) return /_rvs$/i.test(state.data.duel.trackId);
-  if (name === "dualTabBtnPanel") return true;
+  if (name === "dualTabBtnPanel") return !offline;
   if (name === "duel") return duelTab; // the duel list container and the 开始对决 button
   if (name === "training") return !duelTab; // the goal list container and the 开始 button
   if (name !== undefined && DUEL_NODES.has(name)) return duelTab;

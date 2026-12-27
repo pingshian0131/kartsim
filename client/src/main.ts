@@ -1,13 +1,16 @@
 // The verified release modules and handwritten systems share one startup path.
+import { offline } from "./app/offline";
 import { reloadIfOutdatedEntry } from "./app/boot-support";
 import { installLocalMultiplayerConfig } from "./multiplayer/local-config";
 import { installStartupLoadingSkin } from "./ui/startup-loading-skin";
 import { installLanguagePicker } from "./i18n/locale";
 
 // A page from a stale cache reloads into the current build while the game is still loading.
-void reloadIfOutdatedEntry();
-installLanguagePicker();
-installLocalMultiplayerConfig();
+if (!offline) {
+  void reloadIfOutdatedEntry();
+  installLanguagePicker();
+  installLocalMultiplayerConfig();
+}
 installStartupLoadingSkin();
 
 async function waitForServiceWorker(): Promise<void> {
@@ -33,7 +36,7 @@ async function waitForServiceWorker(): Promise<void> {
   }
 }
 
-await waitForServiceWorker();
+if (!offline) await waitForServiceWorker();
 // The TrackWorld module installs all handwritten instance methods when loaded.
 await import("./generated/world.js");
 await import("./generated/app.js");

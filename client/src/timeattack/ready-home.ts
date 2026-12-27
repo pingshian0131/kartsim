@@ -1,3 +1,4 @@
+import { offline } from "../app/offline";
 import { tr } from "../i18n/locale";
 import { openRankingWindow, type ReadyRankingController } from "./ready-ranking";
 import { bindLoadingBadge, createResourceButton } from "../ui/resource-panel";
@@ -118,6 +119,7 @@ function homeAssets(library: MainMenuLibrary): Promise<MainMenuAssets> {
 
 /** Start loading home art early so home can cover Ready the moment it shows. */
 export function preloadReadyHome(controller: ReadyHomeController): void {
+  if (offline) return;
   const library = homeLibrary(controller);
   if (library) homeAssets(library).catch(() => undefined);
 }
@@ -167,6 +169,7 @@ export function closeReadyHomeWhenCovered(controller: ReadyHomeController): void
 
 export async function openReadyHome(controller: ReadyHomeController,
   page: MainMenuPage = controller.homePage ?? "home"): Promise<void> {
+  if (offline) page = "single";
   controller.homePage = page;
   if (controller.activeHome) {
     // The request is met; a stale flag would reopen home over Ready later.
@@ -213,7 +216,7 @@ export async function openReadyHome(controller: ReadyHomeController,
       onTimeAttack: () => closeReadyHome(controller),
       onPractice: () => closeReadyHome(controller),
       // 地图工坊: the maps every rider made in the map editor (server-go/MAPS.md).
-      onCustomGame: () => { void import("./ready-custom-game").then(module => module.openReadyCustomGame(controller)); },
+      onCustomGame: offline ? undefined : () => { void import("./ready-custom-game").then(module => module.openReadyCustomGame(controller)); },
       onFormula: () => { void import("./ready-formula").then(module => module.openReadyFormula(controller)).catch(error =>
         controller.activeHome?.single.showNotice(tr("极速方程：{error}", { error: error instanceof Error ? error.message : String(error) }))); },
       // 排位计时赛 (TIMEATTACK.md): the ranking window over this page.
@@ -221,7 +224,7 @@ export async function openReadyHome(controller: ReadyHomeController,
       onDuel: () => showDuel(controller),
       onCompetitive: () => { void import("./ready-competitive").then(m => m.openCompetitive(controller))
         .catch(error => controller.activeHome?.showNotice(String(error))); },
-      onAIRanking: () => { void import("./ready-ai-ranking").then(module => module.openReadyAIRanking(controller))
+      onAIRanking: offline ? undefined : () => { void import("./ready-ai-ranking").then(module => module.openReadyAIRanking(controller))
         .catch(error => controller.activeHome?.single.showNotice(`AI 榜：${error instanceof Error ? error.message : String(error)}`)); },
       onChannel: channel => {
         void controller.openMultiplayer(channel);
@@ -335,11 +338,11 @@ export async function openReadyHome(controller: ReadyHomeController,
         onHover: () => host.getInterfaceAudio()?.playHover(),
         onActivate: () => host.getInterfaceAudio()?.playClick(),
         // 资源下载: the resource groups, passive and active downloads.
-        topBarExtra: createResourceButton(host.root, {
+        topBarExtra: offline ? undefined : createResourceButton(host.root, {
           onActivate: () => host.getInterfaceAudio()?.playClick(),
         }),
       });
-      bindLoadingBadge(host.root);
+      if (!offline) bindLoadingBadge(host.root);
     } catch (error) {
       single.dispose();
       throw error;
@@ -350,9 +353,9 @@ export async function openReadyHome(controller: ReadyHomeController,
     void promos.then(settings => {
       if (settings && controller.activeHome === view) view.lobby.setPromos(settings);
     });
-    void attachLobbyScene(controller, view);
+    if (!offline) void attachLobbyScene(controller, view);
     // Release level glove and currency icons; the drawn ones stay if they are missing.
-    void loadLobbyTopBarArt(library as unknown as TopBarArtLibrary,
+    if (!offline) void loadLobbyTopBarArt(library as unknown as TopBarArtLibrary,
       summary?.progress.level ?? LOBBY_LEVEL)
       .then(art => { if (controller.activeHome === view) view.lobby.setTopBarArt(art); })
       .catch(() => undefined);
@@ -530,5 +533,7 @@ export function syncReadyHome(controller: ReadyHomeController): void {
   }
   if (controller.homeShownAtStartup && !controller.homeRequested) return;
   controller.homeShownAtStartup = true;
-  void openReadyHome(controller);
+  // Start directly in practice. The single-player button still opens the
+  // story, training, championship and local replay pages.
+  if (!offline || controller.homeRequested) void openReadyHome(controller);
 }

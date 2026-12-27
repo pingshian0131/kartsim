@@ -1,3 +1,4 @@
+import { offline } from "../app/offline";
 import { attr, named, nodeName, offset, Original, STAGE, type Node } from "../season/original";
 import type { BmlLibrary } from "./bml-kit";
 import { gameLocale, setGameLocale, tr, type GameLocale } from "../i18n/locale";
@@ -101,16 +102,16 @@ export async function allMenu(o: Options) {
           node: named(start, "선물함"), key: "goKartPass", label: tr("跑跑通行证"), go: pass,
         });
       }
-      column(0, u.string("tray", "goToMenu") || "菜单", items);
+      column(0, u.string("tray", "goToMenu") || "菜单", offline ? items.filter(item => item.go) : items);
       const q = o.shortcuts;
-      if (q) {
-        const rows = q.entries.map((entry) => ({
+      if (q || offline) {
+        const rows = (q?.entries ?? []).map((entry) => ({
           node: named(start, entry.kind === "multiplayer" ? "multiplay" : "singleplay"),
           key: "quick." + entry.id,
           label: tr(entry.title),
-          go: () => q.activate(entry),
+          go: () => q?.activate(entry),
         }));
-        rows.push({
+        if (q) rows.push({
           node: named(start, "설정"),
           key: "custom",
           label: tr("快速进入设置"),

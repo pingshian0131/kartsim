@@ -2,6 +2,8 @@
 
 # KartSim
 
+**[macOS 單機版建置與操作說明](macos/README.md)** · [Offline for Mac](macos/README.md)
+
 **[English](#english) · [中文](#中文) · [한국어](#한국어)**
 
 <a href="https://t.me/+lWZjfJ3tg6MyNTBl"><img alt="Telegram group" src="https://img.shields.io/badge/Telegram-Join%20the%20group-26A5E4?style=for-the-badge&logo=telegram&logoColor=white"></a>

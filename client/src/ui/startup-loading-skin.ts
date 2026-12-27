@@ -4,6 +4,7 @@
  * mirror/ui/loading) with the overall progress bar and a current download
  * progress bar beneath it showing the downloading asset name and progress.
  */
+import { offline } from "../app/offline";
 import { startupIllustration } from "./season-art";
 import { tr } from "../i18n/locale";
 
@@ -93,7 +94,8 @@ export function installStartupLoadingSkin(doc: Document = document): void {
 
     const tip = element(doc, "div", "ks-loading-tip", tr("首次进入需要下载游戏资源，请耐心等待"));
     for (const node of [head, track, downloadHead, downloadTrack, tip]) node.setAttribute("aria-hidden", "true");
-    copy.prepend(head, track, downloadHead, downloadTrack, tip);
+    if (offline) copy.prepend(head, track);
+    else copy.prepend(head, track, downloadHead, downloadTrack, tip);
 
     const update = (): void => {
       const value = startupLoadingPercent(label.getAttribute("aria-valuenow"));
@@ -105,6 +107,7 @@ export function installStartupLoadingSkin(doc: Document = document): void {
     new MutationObserver(update).observe(label,
       { attributes: true, attributeFilter: ["aria-valuenow", "aria-valuetext"] });
 
+    if (offline) return true;
     const updateDownload = (): void => {
       const item = view.getAttribute("data-download-item");
       const pct = startupLoadingPercent(view.getAttribute("data-download-percent"));
